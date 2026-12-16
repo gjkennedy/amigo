@@ -251,6 +251,13 @@ class BdfParser:
 
         return
 
+    def _sanitize(self, name):
+        exclude = [".", "/", "\\", ":"]
+        s = name
+        for c in exclude:
+            s = s.replace(c, "_")
+        return s
+
     def parse(self, filename: str, debug: bool = False):
         model = self.pn.read_bdf(filename, validate=False, xref=False, debug=debug)
 
@@ -293,18 +300,18 @@ class BdfParser:
             # Femap format
             if "$ Femap Property" in comment:
                 # Pick off last word from comment, this is the name
-                domain_names[p_id] = comment.split()[-1]
+                domain_names[p_id] = self._sanitize(comment.split()[-1])
             # HyperMesh format
             elif "$HMNAME PROP" in comment:
                 # Locate property name line
                 loc = comment.find("HMNAME PROP")
                 comp_line = comment[loc:]
                 # The component name is between double quotes
-                domain_names[p_id] = comp_line.split('"')[1]
+                domain_names[p_id] = self._sanitize(comp_line.split('"')[1])
             # Patran format
             elif "$ Elements and Element Properties for region" in comment:
                 # The component name is after the colon
-                domain_names[p_id] = comment.split(":")[1]
+                domain_names[p_id] = self._sanitize(comment.split(":")[1])
             else:  # No format, default component name
                 domain_names[p_id] = None
 
@@ -312,7 +319,7 @@ class BdfParser:
             if "Shell element data for family" in elem.comment:
                 p_id = elem.Pid()
                 if domain_names[p_id] is None:
-                    domain_names[p_id] = elem.comment.split()[-1]
+                    domain_names[p_id] = self._sanitize(elem.comment.split()[-1])
 
         for p_id in model.property_ids:
             if domain_names[p_id] is None:

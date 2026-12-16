@@ -5,7 +5,7 @@ from ..fem_space import (
     FunctionSpace,
     SolutionSpace,
     Conformity,
-    IntegrandFormulation,
+    Formulation,
 )
 from ..basis import make_basis, H1Value
 from ..quadrature import make_quadrature
@@ -19,7 +19,7 @@ class MITC4PlateTying(MITCTyingStrain):
     def get_tying_points(self):
         return self.tying_points
 
-    def eval_tying_strain(self, idx, geo, soln):
+    def eval_tying_strains(self, idx, geo, soln):
         rx = soln["rx"].value
         ry = soln["ry"].value
 
@@ -32,10 +32,10 @@ class MITC4PlateTying(MITCTyingStrain):
 
         if idx < 2:
             g23 = w_2 + rx * x_2 + ry * y_2
-            return g23
+            return [g23]
         elif idx < 4:
             g13 = w_1 + rx * x_1 + ry * y_1
-            return g13
+            return [g13]
 
         raise ValueError("Tying point index out of range")
 
@@ -82,7 +82,7 @@ class MITCPlate:
         # Set the function spaces
         H1 = FunctionSpace(func_space=Space.H1, degree=1, conformity=Conformity.GLOBAL)
 
-        # 6 DOF/node: u, v, w translations + rx, ry, rz global rotations
+        # 3 DOF/node: w translations + rx, ry global rotations
         soln_space = SolutionSpace({"soln": {("w", "rx", "ry"): H1}})
 
         # Separate spaces for the continuous x, y, z coordinates and the normals
@@ -119,7 +119,7 @@ class MITCPlate:
         soln_space: SolutionSpace | None = None,
         geo_space: SolutionSpace | None = None,
         data_space: SolutionSpace | None = None,
-        formulation: IntegrandFormulation = IntegrandFormulation.POTENTIAL,
+        formulation: Formulation = Formulation.POTENTIAL,
         integrand=None,
     ):
 
@@ -140,11 +140,11 @@ class MITCPlate:
         mitc = MITC4PlateTying()
 
         test_basis = None
-        if formulation == IntegrandFormulation.WEAK:
+        if formulation == Formulation.WEAK:
             test_basis = make_basis(soln_space, ctype, kind="multiplier")
 
         if integrand is None:
-            if formulation == IntegrandFormulation.POTENTIAL:
+            if formulation == Formulation.POTENTIAL:
                 integrand = self.potential
             else:
                 integrand = self.weak

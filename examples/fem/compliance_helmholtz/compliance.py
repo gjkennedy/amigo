@@ -21,7 +21,7 @@ def potential_plane_stress(soln, data=None, geo=None):
     exy = vx + uy
 
     # Set up the material penalization
-    p = data["p"].value
+    p = 3
     rho = soln["rho"].value
     rho0 = data["rho0"].value
 
@@ -76,42 +76,22 @@ args = parser.parse_args()
 # Two displacement DOFs per node
 soln_space = SolutionSpace({"soln": {("u", "v", "rho"): "H1"}})
 geo_space = SolutionSpace({"geo": {("x", "y"): "H1"}})
-data_space = SolutionSpace({"data": {"rho0": "H1"}, "penalty": {"p": "const"}})
-
-integrand_map = {
-    "plane_stress": {
-        "target": ["SURFACE1"],
-        "integrand": potential_plane_stress,
-    },
-    "plane_stress": {
-        "target": ["SURFACE1"],
-        "integrand": potential_helmholz_filter,
-    },
-    "traction": {
-        "target": ["LINE2"],
-        "integrand": potential_traction,
-    },
-}
-
-bc_map = {
-    "clamp_x": {
-        "type": "dirichlet",
-        "target": ["LINE4"],  # left edge — fix ux
-        "input": ["u", "v"],
-    },
-}
+data_space = SolutionSpace({"data": {"rho0": "H1"}})
 
 mesh = Mesh("plate.inp")
-problem = Problem(
-    mesh,
-    soln_space,
-    geo_space,
-    data_space,
-    integrand_map=integrand_map,
-    bc_map=bc_map,
-)
 
-model = problem.create_model("compliance")
+module_name = "compliance_module"
+problem = Problem(module_name, mesh, soln_space, geo_space, data_space)
+
+domains = ["SURFACE1"]
+problem.add_integrand("plane_stress", domains, potential_plane_stress)
+problem.add_integrand("helmholtz", domains, potential_helmholz_filter)
+problem.add_integrand("traction", "LINE2", potential_traction)
+
+# Add the boundary conditions
+problem.add_boundary_condition("dirichlet", ["u", "v"], "LINE4")
+
+model = problem.create_model()
 
 if args.build:
     model.build_module()
@@ -120,13 +100,7 @@ if args.build:
 
 model.initialize()
 
-input, cons, data, output = model.get_names()
-
-for name in data:
-    print(name)
-
 data = model.get_data_vector()
-data["penalty.p"] = 1.0
 data["data.rho0"] = 1.0
 
 # Create the vectors and matrices for the model
@@ -156,10 +130,3 @@ v = x["soln.v"]
 # Plot the solution
 grid = build_grid(problem, "u", x)
 grid.plot(scalars="u", cmap="coolwarm", show_edges=True)
-
-#     # Update the data and the design variable bounds
-#     pval = 3.0
-#     data["topo.p"] = pval
-#     data["topo.rho0"] = x["topo.rho"]
-#     lower["src.x"] = (1.0 - 1.0 / pval) * x["src.x"]
-#     lower["src.rho"] = (1.0 - 1.0 / pval) * x["src.rho"]

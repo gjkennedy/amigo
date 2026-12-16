@@ -673,9 +673,9 @@ class OmpGroupBackend {
       for (int j = 0; j < num_colors; j++) {
         int start = end;
         end = start + elem_per_color[j];
-#ifdef AMIGO_USE_OPENMP
-#pragma omp parallel for
-#endif
+        // #ifdef AMIGO_USE_OPENMP
+        // #pragma omp parallel for
+        // #endif
         for (int elem = start; elem < end; elem++) {
           InputAD input, gradient;
           layout.get_values(elem, vec, input);

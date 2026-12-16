@@ -388,6 +388,7 @@ ABAQUS_ELEMENT_ALIASES = {
     "S8R": "S8",
     # Membranes
     "M3D4R": "M3D4",
+    "M3D9": "CPS9",  # Not sure
     # Solids
     "C3D4H": "C3D4",
     "C3D4T": "C3D4",

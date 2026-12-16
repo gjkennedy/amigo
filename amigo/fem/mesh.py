@@ -193,3 +193,10 @@ class Mesh:
 
     def get_dirichlet_bcs(self):
         return self.bcs
+
+    def get_num_elements_in_domains(self, domains: str | list[str] | None = None):
+        block_ids = self.get_block_ids(domains)
+        num_elems = 0
+        for block_id in block_ids:
+            num_elems += self.get_num_elements(block_id)
+        return num_elems

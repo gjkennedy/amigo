@@ -214,12 +214,12 @@ class MITCTyingStrain(ABC):
         pass
 
     @abstractmethod
-    def eval_tying_strain(self, index, geo, soln):
-        """Evaluate the covariant component of the strain at the tying point"""
-        return 0.0
+    def eval_tying_strains(self, index, geo, soln):
+        """Evaluate covariant strain components at a tying point"""
+        return []
 
     @abstractmethod
-    def interp_and_transform(self, pt, Jinv, tying_strains):
+    def interp_and_transform(self, pt, geo, Jinv, soln, tying_strains):
         """Interpolate and transform the tying strain"""
         return {}
 
@@ -259,7 +259,7 @@ class MITCElement(FiniteElement):
             geo = self.geo_basis.eval(self, pt)
 
             # Append the tying strain
-            tensorial_strains.append(self.mitc.eval_tying_strain(index, geo, soln_xi))
+            tensorial_strains.extend(self.mitc.eval_tying_strains(index, geo, soln_xi))
 
         # Compute the test tensorial strain at tying points - this only works for linear strain expressions
         test_tensorial_strains = []
@@ -269,8 +269,8 @@ class MITCElement(FiniteElement):
                 geo = self.geo_basis.eval(self, pt)
 
                 # Append the tying strain
-                test_tensorial_strains.append(
-                    self.mitc.eval_tying_strain(index, geo, test_xi)
+                test_tensorial_strains.extend(
+                    self.mitc.eval_tying_strains(index, geo, test_xi)
                 )
 
         # Now get the quadrature point
@@ -294,7 +294,9 @@ class MITCElement(FiniteElement):
 
         # Add the interpolated tying strains
         soln_phys.update(
-            self.mitc.interp_and_transform(quad_point, Jdict, tensorial_strains)
+            self.mitc.interp_and_transform(
+                quad_point, geo, Jdict, soln_xi, tensorial_strains
+            )
         )
 
         if self.test_basis is not None:
@@ -304,7 +306,7 @@ class MITCElement(FiniteElement):
             # Add the interpolated tying strains
             test_phys.update(
                 self.mitc.interp_and_transform(
-                    quad_point, Jdict, test_tensorial_strains
+                    quad_point, geo, Jdict, test_xi, tensorial_strains
                 )
             )
 
@@ -358,7 +360,7 @@ class MITCElementOutput(FiniteElementOutput):
             geo = self.geo_basis.eval(self, pt)
 
             # Append the tying strain
-            tensorial_strains.append(self.mitc.eval_tying_strain(index, geo, soln_xi))
+            tensorial_strains.extend(self.mitc.eval_tying_strains(index, geo, soln_xi))
 
         # Now get the quadrature point
         quad_weight, quad_point = self.quadrature.get_point(**args)
@@ -379,7 +381,9 @@ class MITCElementOutput(FiniteElementOutput):
 
         # Add to the physics
         soln_phys.update(
-            self.mitc.interp_and_transform(quad_point, Jdict, tensorial_strains)
+            self.mitc.interp_and_transform(
+                quad_point, geo, Jdict, soln_xi, tensorial_strains
+            )
         )
 
         # Add the contributions directly to the Lagrangian
@@ -391,4 +395,72 @@ class MITCElementOutput(FiniteElementOutput):
                 self.outputs[name] = quad_weight * detJ * outputs[name]
             else:
                 self.outputs[name] = 0.0
+        return
+
+
+class MITCElementFieldOutput(FiniteElementFieldOutput):
+    def __init__(
+        self,
+        name,
+        soln_basis,
+        data_basis,
+        geo_basis,
+        mitc,
+        output_basis,
+        output_function,
+    ):
+        if not isinstance(mitc, MITCTyingStrain):
+            raise ValueError("MITCElement requires instance of MITCTyingStrain")
+
+        super().__init__(
+            name,
+            soln_basis,
+            data_basis,
+            geo_basis,
+            output_basis,
+            output_function,
+        )
+        self.mitc = mitc
+
+        return
+
+    def compute_output(self, n=None):
+        point = self.output_basis.basis[0].layout.pts[n]
+
+        # Compute the tensorial strain components at tying points
+        tensorial_strains = []
+        for index, pt in enumerate(self.mitc.get_tying_points()):
+            soln_xi = self.soln_basis.eval(self, pt)
+            geo = self.geo_basis.eval(self, pt)
+
+            # Append the tying strain
+            tensorial_strains.extend(self.mitc.eval_tying_strains(index, geo, soln_xi))
+
+        # Evaluate the solution fields/data fields (u)
+        soln_xi = self.soln_basis.eval(self, point)
+        data_xi = None
+        if self.data_basis is not None:
+            data_xi = self.data_basis.eval(self, point)
+        geo = self.geo_basis.eval(self, point)
+
+        # Perform the mapping from computational to physical coordinates (u)
+        Jdict = self.geo_basis.compute_transform(geo)
+        soln_phys = self.soln_basis.transform(Jdict, soln_xi)
+        data_phys = None
+        if self.data_basis is not None:
+            data_phys = self.data_basis.transform(Jdict, data_xi)
+
+        # Add to the physics
+        soln_phys.update(
+            self.mitc.interp_and_transform(
+                point, geo, Jdict, soln_xi, tensorial_strains
+            )
+        )
+
+        # Add the contributions directly to the Lagrangian
+        outputs = self.output_function(soln_phys, data=data_phys, geo=geo)
+
+        for name in outputs:
+            self.outputs[f"{name}{n}"] = outputs[name]
+
         return

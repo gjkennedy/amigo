@@ -1,15 +1,42 @@
 import argparse
 import amigo as am
 from amigo.fem.elements import MITCPlate
-from amigo.fem import Mesh, Problem, CellType, build_grid
+from amigo.fem import Mesh, Problem, CellType, build_grid, Formulation
 from scipy.sparse.linalg import spsolve
 import matplotlib.pyplot as plt
 import time
 
 
-def traction(soln, data=None, geo=None):
-    """Strain energy density (integrand of TPE equation)"""
-    w = soln["w"].value
+def generate_mesh():
+    import gmsh
+
+    gmsh.initialize()
+    gmsh.model.add("plate")
+    lc = 0.01
+    L = 1.0  # length of a segment
+
+    # Geometry points rectangle
+    gmsh.model.geo.addPoint(0, 0, 0, lc, 1)
+    gmsh.model.geo.addPoint(L, 0, 0, lc, 2)
+    gmsh.model.geo.addPoint(L, L, 0, lc, 3)
+    gmsh.model.geo.addPoint(0, L, 0, lc, 4)
+
+    gmsh.model.geo.addLine(1, 2, 1)
+    gmsh.model.geo.addLine(2, 3, 2)
+    gmsh.model.geo.addLine(3, 4, 3)
+    gmsh.model.geo.addLine(4, 1, 4)
+
+    gmsh.model.geo.addCurveLoop([1, 2, 3, 4], 1)
+    gmsh.model.geo.addPlaneSurface([1], 1)
+    gmsh.model.geo.synchronize()
+    gmsh.model.mesh.generate(2)
+    gmsh.write("plate.inp")
+
+    gmsh.finalize()
+
+
+def traction(test, soln, data=None, geo=None):
+    w = test["w"].value
     fz = 1e3
     return -fz * w
 
@@ -24,18 +51,17 @@ parser.add_argument(
     choices=["cholesky", "cholesky_left", "ldl", "scipy", "cuda"],
     default="cholesky",
 )
+parser.add_argument(
+    "--generate_mesh",
+    dest="generate_mesh",
+    action="store_true",
+    default=False,
+    help="Generate mesh",
+)
 args = parser.parse_args()
 
-surfaces = ["SURFACE1"]
-integrand_map = {"plate": {"target": surfaces}, "traction": {"target": surfaces}}
-
-bc_map = {
-    "clamped": {
-        "type": "dirichlet",
-        "input": ["w", "rx", "ry"],
-        "target": ["LINE1", "LINE2", "LINE3", "LINE4"],
-    },
-}
+if args.generate_mesh:
+    generate_mesh()
 
 # Load the plate
 mesh = Mesh("plate.inp")
@@ -44,24 +70,35 @@ ctype = CellType.QUADRILATERAL
 mitc_plate = MITCPlate()
 soln_space, geo_space, data_space, output_space = mitc_plate.get_default_spaces()
 
-# Set the element objects
-element_objs = {
-    ("plate", ctype): mitc_plate.create_element(name="Plate", ctype=ctype),
-    ("traction", ctype): mitc_plate.create_element(
-        name="Traction", ctype=ctype, integrand=traction
-    ),
+# Initialize the plate problem
+module_name = "plate"
+form = Formulation.WEAK
+problem = Problem(
+    module_name, mesh, soln_space, geo_space, data_space, formulation=form
+)
+
+# Add the strain energy contribution
+surfaces = ["SURFACE1"]
+elem_objs = {
+    ctype: mitc_plate.create_element(name="Plate", ctype=ctype, formulation=form)
 }
+problem.add_integrand("plate", surfaces, elem_objs=elem_objs)
+
+# Add the traction
+elem_objs = {
+    ctype: mitc_plate.create_element(
+        name="Traction", ctype=ctype, integrand=traction, formulation=form
+    )
+}
+problem.add_integrand("traction", surfaces, elem_objs=elem_objs)
+
+# Apply the boundary conditions
+names = ["w", "rx", "ry"]
+lines = ["LINE1", "LINE2", "LINE3", "LINE4"]
+problem.add_boundary_condition("dirichlet", names, lines)
 
 # Create the finite element problem
-problem = Problem(
-    mesh,
-    soln_space,
-    geo_space,
-    integrand_map=integrand_map,
-    bc_map=bc_map,
-    element_objs=element_objs,
-)
-model = problem.create_model("plate")
+model = problem.create_model()
 
 if args.build:
     model.build_module()
@@ -69,6 +106,7 @@ if args.build:
 model.initialize()
 
 print("Number of variables... ", model.num_variables)
+print("Number of constraints... ", model.num_constraints)
 
 # Create the vectors and matrices for the model
 x = model.create_vector()
@@ -116,12 +154,13 @@ else:
         if args.solver == "ldl":
             stype = am.SolverType.LDL
 
-        ldl = am.SparseLDL(mat, stype, ustab=0.05)
-        flag = ldl.factor()
+        ldl = am.SparseLDL(mat, stype, ustab=1e-4)
 
         start_time = time.perf_counter()
-        for i in range(10):
-            flag = ldl.factor()
+        flag = ldl.factor()
+
+        # for i in range(10):
+        #     flag = ldl.factor()
         end_time = time.perf_counter()
         if flag != 0:
             print(f"LDL factor flag {flag}")

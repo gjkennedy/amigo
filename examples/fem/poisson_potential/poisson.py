@@ -1,15 +1,46 @@
 import numpy as np
-from amigo.fem import dot_product, Problem, Mesh, basis, build_grid
+from amigo.fem import Problem, Mesh, basis, build_grid
 import amigo as am
 import argparse
 
 
+def generate_mesh():
+    import gmsh
+
+    gmsh.initialize()
+    gmsh.model.add("plate")
+    lc = 0.01
+    L = 1.0  # length of a segment
+
+    # Geometry points rectangle
+    gmsh.model.geo.addPoint(0, 0, 0, lc, 1)
+    gmsh.model.geo.addPoint(L, 0, 0, lc, 2)
+    gmsh.model.geo.addPoint(L, L, 0, lc, 3)
+    gmsh.model.geo.addPoint(0, L, 0, lc, 4)
+
+    gmsh.model.geo.addLine(1, 2, 1)
+    gmsh.model.geo.addLine(2, 3, 2)
+    gmsh.model.geo.addLine(3, 4, 3)
+    gmsh.model.geo.addLine(4, 1, 4)
+
+    gmsh.model.geo.addCurveLoop([1, 2, 3, 4], 1)
+    gmsh.model.geo.addPlaneSurface([1], 1)
+    gmsh.model.geo.synchronize()
+    gmsh.model.mesh.generate(2)
+    gmsh.write("plate.inp")
+
+    gmsh.finalize()
+
+
 def potential(soln, data=None, geo=None):
     u = soln["u"].value
-    ugrad = soln["u"].grad
+    ux, uy = soln["u"].grad
 
-    f = data["Jz"].value
-    wf = 0.5 * dot_product(ugrad, ugrad, n=2) - f * u
+    x = geo["x"].value
+    y = geo["y"].value
+    f = -2 * np.pi**2 * am.sin(np.pi * (x + 0.5)) * am.sin(np.pi * (y + 0.5))
+
+    wf = 0.5 * (ux * ux + uy * uy) - f * u
     return wf
 
 
@@ -18,42 +49,40 @@ parser = argparse.ArgumentParser()
 parser.add_argument(
     "--build", dest="build", action="store_true", default=False, help="Enable building"
 )
+parser.add_argument(
+    "--generate_mesh",
+    dest="generate_mesh",
+    action="store_true",
+    default=False,
+    help="Generate mesh",
+)
 args = parser.parse_args()
 
-# Define mesh objects
-mesh = Mesh("plate.inp")
-
-integrand_map = {
-    "air": {"target": "SURFACE1", "integrand": potential},
-}
-
-lines = ["LINE1", "LINE2", "LINE5", "LINE3", "LINE4", "LINE6", "LINE7", "LINE8"]
-bc_map = {
-    "bcs": {"type": "dirichlet", "target": lines, "input": ["u"]},
-}
+if args.generate_mesh:
+    generate_mesh()
 
 # Initialize the spaces (same for all domains)
 soln_space = basis.SolutionSpace({"soln": {"u": "H1"}})
 geo_space = basis.SolutionSpace({"geo": {("x", "y"): "H1"}})
-data_space = basis.SolutionSpace({"data": {"Jz": "const"}})
+data_space = None
 
-# Create an amigo model for each mesh
-problem = Problem(
-    mesh, soln_space, geo_space, data_space, integrand_map=integrand_map, bc_map=bc_map
-)
+# Create the problem class
+mesh = Mesh("plate.inp")
+problem = Problem("poisson", mesh, soln_space, geo_space, data_space)
+
+problem.add_integrand("poisson", ["SURFACE1"], potential)
+
+lines = ["LINE1", "LINE2", "LINE3", "LINE4"]
+problem.add_boundary_condition("dirichlet", ["u"], lines)
 
 # Create the finite-element module
-model = problem.create_model("poisson")
+model = problem.create_model()
 
 # Build the model
 if args.build:
     model.build_module()
 
 model.initialize()
-
-# Set the problem data
-data = model.get_data_vector()
-data["data.Jz"] = 10.0
 
 mat = model.create_matrix()
 x = model.create_vector()

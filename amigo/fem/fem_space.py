@@ -15,7 +15,7 @@ class Conformity(Enum):
     COMPONENT = auto()
 
 
-class IntegrandFormulation(Enum):
+class Formulation(Enum):
     POTENTIAL = auto()
     WEAK = auto()
 
@@ -28,7 +28,14 @@ class FunctionSpace:
 
 
 class SolutionSpace:
-    def __init__(self, mapping, degree=1):
+    def __init__(
+        self, mapping: dict, degree: int = 1, domains: list[str] | None = None
+    ):
+        """
+        Build a solution space with specified degree over the given domains.
+
+        If no domain is specified, domains=None, the entire domain is assumed.
+        """
         self._space_mapping = {
             "H1": Space.H1,
             "L2": Space.L2,
@@ -40,6 +47,7 @@ class SolutionSpace:
         self.fields = []  # (name, FunctionSpace) in declaration order
         self.names = {}  # FunctionSpace -> list(solution names)
         self.comp_names = {}  # FunctionSpace -> comp_name
+        self.domains = domains
 
         for comp_name in mapping:
             if len(mapping[comp_name]) == 0:
@@ -64,6 +72,10 @@ class SolutionSpace:
             self.comp_names[space] = comp_name
             self.names.setdefault(space, []).extend(names)
             self.fields.extend((name, space) for name in names)
+
+    def get_domains(self):
+        """Get the domains where the object is defined"""
+        return self.domains
 
     def get_spaces(self):
         return list(self.names)

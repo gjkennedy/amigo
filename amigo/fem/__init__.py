@@ -5,7 +5,7 @@ from .fem_space import (
     Conformity,
     FunctionSpace,
     SolutionSpace,
-    IntegrandFormulation,
+    Formulation,
 )
 from .cell_types import CellType
 from .basis import make_basis, ConstValue, H1Value, HdivValue
@@ -22,10 +22,12 @@ from .quadrature import (
 from .element import (
     FiniteElement,
     FiniteElementOutput,
+    FiniteElementFieldOutput,
     MITCTyingStrain,
     MITCStrainComponent,
     MITCElement,
     MITCElementOutput,
+    MITCElementFieldOutput,
 )
 from .plot_utils import plot, plot_mesh
 
@@ -34,15 +36,17 @@ __all__ = [
     Mesh,
     FiniteElement,
     FiniteElementOutput,
+    FiniteElementFieldOutput,
     MITCTyingStrain,
     MITCStrainComponent,
     MITCElement,
     MITCElementOutput,
+    MITCElementFieldOutput,
     Space,
     Conformity,
     FunctionSpace,
     SolutionSpace,
-    IntegrandFormulation,
+    Formulation,
     ConstValue,
     H1Value,
     HdivValue,

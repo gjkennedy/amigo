@@ -26,12 +26,7 @@ class DofHandler:
     numbering separately to u, v, w, etc.
     """
 
-    def __init__(
-        self,
-        mesh: Mesh,
-        solution_space: SolutionSpace,
-        domains: list[str] | None = None,
-    ):
+    def __init__(self, mesh: Mesh, solution_space: SolutionSpace):
         self.mesh = mesh
         self.solution_space = solution_space
 
@@ -49,6 +44,7 @@ class DofHandler:
         self._dof_signs = {}
 
         # Build the DOF numbering.
+        domains = self.solution_space.get_domains()
         self._build(domains)
 
     def get_mesh(self):
@@ -377,7 +373,6 @@ class DegreesOfFreedom:
         mesh: Mesh,
         solution_space: SolutionSpace,
         kind: str | list[str] = "input",
-        domains: list[str] | None = None,
     ):
         """
         Allocate the degrees of freedom on the mesh
@@ -391,7 +386,7 @@ class DegreesOfFreedom:
             self.kind = kind
 
         # Create the DOF handler
-        self.dof_handler = DofHandler(mesh, solution_space, domains)
+        self.dof_handler = DofHandler(mesh, solution_space)
 
         return
 
