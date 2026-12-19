@@ -1,7 +1,7 @@
 import amigo as am
 import numpy as np
 from dataclasses import dataclass
-from .fem_space import Space, SolutionSpace
+from .fem_space import Space, SolutionSpace, SolutionKind
 from .cell_types import CellType
 from .vandermonde import Vandermonde1D, Vandermonde2D, VecVandermonde2D
 from .fem_space import FunctionSpace
@@ -53,46 +53,53 @@ class HdivValue:
 
 
 class Basis:
-    def __init__(self, names: list[str], layout: DofLayout, kind: str = "input"):
+    def __init__(
+        self,
+        names: str | list[str],
+        aliases: str | list[str],
+        layout: DofLayout,
+        kind: SolutionKind = SolutionKind.INPUT,
+    ):
         if isinstance(names, (list, tuple)):
             self.names = names
         elif isinstance(names, str):
             self.names = [names]
+
+        if isinstance(aliases, (list, tuple)):
+            self.aliases = aliases
+        elif isinstance(names, str):
+            self.aliases = [aliases]
+
+        if len(self.names) != len(self.aliases):
+            raise ValueError("Length of names and aliases must be the same")
+
         self.layout = layout
         self.kind = kind
-
-        if not (
-            self.kind == "input"
-            or self.kind == "data"
-            or self.kind == "multiplier"
-            or self.kind == "output"
-        ):
-            raise ValueError(f"{self.kind} not recognized")
 
     def add_declarations(self, comp):
         """Add the declarations to the component"""
 
         ndof = self.layout.ndof
-        if self.kind == "input":
+        if self.kind == SolutionKind.INPUT:
             for name in self.names:
                 comp.add_input(name, shape=(ndof,))
-        elif self.kind == "data":
+        elif self.kind == SolutionKind.DATA:
             for name in self.names:
                 comp.add_data(name, shape=(ndof,))
-        elif self.kind == "multiplier":
+        elif self.kind == SolutionKind.CONSTRAINT:
             for name in self.names:
-                comp.add_constraint(f"res_{name}", shape=(ndof,))
-        elif self.kind == "output":
+                comp.add_constraint(name, shape=(ndof,))
+        elif self.kind == SolutionKind.OUTPUT:
             for name in self.names:
                 for dim in range(ndof):
                     comp.add_output(f"{name}{dim}")
 
 
 class ConstantBasis(Basis):
-    def __init__(self, names, space, kind="input"):
+    def __init__(self, names, aliases, space, kind: SolutionKind = SolutionKind.INPUT):
 
         layout = DofLayout(ref_cell=CellType.POINT, space=space, pts=([0.0]))
-        super().__init__(names, layout=layout, kind=kind)
+        super().__init__(names, aliases, layout=layout, kind=kind)
 
     def transform(self, Jdict, orig):
         soln = {}
@@ -103,34 +110,40 @@ class ConstantBasis(Basis):
 
     def eval(self, comp, pt):
         soln = {}
-        for name in self.names:
-            if self.kind == "input":
+        for name, alias in zip(self.names, self.aliases):
+            if self.kind == SolutionKind.INPUT:
                 u = comp.inputs[name]
-            elif self.kind == "data":
+            elif self.kind == SolutionKind.DATA:
                 u = comp.data[name]
-            elif self.kind == "multiplier":
-                u = comp.constraints.get_multipliers()[f"res_{name}"]
+            elif self.kind == SolutionKind.CONSTRAINT:
+                u = comp.constraints.get_multipliers()[name]
 
-            soln[name] = ConstValue(value=u[0])
+            soln[alias] = ConstValue(value=u[0])
 
         return soln
 
 
 class LagrangeBasis1D(Basis):
-    def __init__(self, names: list[str], space: FunctionSpace, kind="input"):
+    def __init__(
+        self,
+        names: list[str],
+        aliases: list[str],
+        space: FunctionSpace,
+        kind: SolutionKind = SolutionKind.INPUT,
+    ):
         if not (space.func_space is Space.H1 or space.func_space is Space.L2):
             raise ValueError("Space must be H1 or L2")
         layout = DofLayout.make_layout(space, CellType.SEGMENT)
-        super().__init__(names, layout, kind=kind)
+        super().__init__(names, aliases, layout, kind=kind)
 
         self.vand = Vandermonde1D(space.degree, layout.pts)
 
     def transform(self, Jdict, orig):
         soln = {}
-        for name in self.names:
-            value = orig[name].value
-            grad = orig[name].grad
-            soln[name] = H1Value(value=value, grad=[Jdict["Jinv"] * grad[0]])
+        for alias in self.aliases:
+            value = orig[alias].value
+            grad = orig[alias].grad
+            soln[alias] = H1Value(value=value, grad=[Jdict["Jinv"] * grad[0]])
 
         return soln
 
@@ -156,15 +169,15 @@ class LagrangeBasis1D(Basis):
 
         soln = {}
         ndof = self.layout.ndof
-        for name in self.names:
-            if self.kind == "input":
+        for name, alias in zip(self.names, self.aliases):
+            if self.kind == SolutionKind.INPUT:
                 u = comp.inputs[name]
-            elif self.kind == "data":
+            elif self.kind == SolutionKind.DATA:
                 u = comp.data[name]
-            elif self.kind == "multiplier":
-                u = comp.constraints.get_multipliers()[f"res_{name}"]
+            elif self.kind == SolutionKind.CONSTRAINT:
+                u = comp.constraints.get_multipliers()[name]
 
-            soln[name] = H1Value(
+            soln[alias] = H1Value(
                 value=dot_product(u, N, n=ndof), grad=[dot_product(u, Nx, n=ndof)]
             )
 
@@ -175,11 +188,12 @@ class LagrangeBasis2D(Basis):
     def __init__(
         self,
         names: list[str],
+        aliases: list[str],
         layout: DofLayout,
         exps: tuple[tuple[int]],
-        kind: str = "input",
+        kind: SolutionKind = SolutionKind.INPUT,
     ):
-        super().__init__(names, layout, kind=kind)
+        super().__init__(names, aliases, layout, kind=kind)
         self.vand = Vandermonde2D(layout.ndof, exps, layout.pts)
         return
 
@@ -195,15 +209,15 @@ class LagrangeBasis2D(Basis):
 
         soln = {}
         ndof = self.layout.ndof
-        for name in self.names:
-            if self.kind == "input":
+        for name, alias in zip(self.names, self.aliases):
+            if self.kind == SolutionKind.INPUT:
                 u = comp.inputs[name]
-            elif self.kind == "data":
+            elif self.kind == SolutionKind.DATA:
                 u = comp.data[name]
-            elif self.kind == "multiplier":
-                u = comp.constraints.get_multipliers()[f"res_{name}"]
+            elif self.kind == SolutionKind.CONSTRAINT:
+                u = comp.constraints.get_multipliers()[name]
 
-            soln[name] = H1Value(
+            soln[alias] = H1Value(
                 value=dot_product(u, N, n=ndof),
                 grad=[dot_product(u, Nxi, n=ndof), dot_product(u, Neta, n=ndof)],
             )
@@ -212,10 +226,10 @@ class LagrangeBasis2D(Basis):
 
     def transform(self, Jdict, orig):
         soln = {}
-        for name in self.names:
-            value = orig[name].value
-            grad = orig[name].grad
-            soln[name] = H1Value(
+        for alias in self.aliases:
+            value = orig[alias].value
+            grad = orig[alias].grad
+            soln[alias] = H1Value(
                 value=value, grad=mat_vec_transpose(Jdict["Jinv"], grad, n=2, m=2)
             )
 
@@ -237,13 +251,19 @@ class LagrangeBasis2D(Basis):
 
 
 class TriangleLagrangeBasis(LagrangeBasis2D):
-    def __init__(self, names: list[str], space: FunctionSpace, kind: str = "input"):
+    def __init__(
+        self,
+        names: list[str],
+        aliases: list[str],
+        space: FunctionSpace,
+        kind: SolutionKind = SolutionKind.INPUT,
+    ):
         if not (space.func_space is Space.H1 or space.func_space is Space.L2):
             raise ValueError("Space must be H1 or L2")
         layout = DofLayout.make_layout(space, CellType.TRIANGLE)
         exps = self._get_monomial_exponents(space.degree)
 
-        super().__init__(names, layout, exps, kind=kind)
+        super().__init__(names, aliases, layout, exps, kind=kind)
         return
 
     def _get_monomial_exponents(self, p):
@@ -255,12 +275,18 @@ class TriangleLagrangeBasis(LagrangeBasis2D):
 
 
 class QuadLagrangeBasis(LagrangeBasis2D):
-    def __init__(self, names: list[str], space: FunctionSpace, kind: str = "input"):
+    def __init__(
+        self,
+        names: list[str],
+        aliases: list[str],
+        space: FunctionSpace,
+        kind: SolutionKind = SolutionKind.INPUT,
+    ):
         if not (space.func_space is Space.H1 or space.func_space is Space.L2):
             raise ValueError("Space must be H1 or L2")
         layout = DofLayout.make_layout(space, CellType.QUADRILATERAL)
         exps = self._get_monomial_exponents(space.degree)
-        super().__init__(names, layout, exps, kind=kind)
+        super().__init__(names, aliases, layout, exps, kind=kind)
 
         return
 
@@ -276,12 +302,13 @@ class RTBasis2D(Basis):
     def __init__(
         self,
         names: list[str],
+        aliases: list[str],
         layout: DofLayout,
         uexps: tuple[tuple[int]],
         vexps: tuple[tuple[int]],
-        kind="input",
+        kind: SolutionKind = SolutionKind.INPUT,
     ):
-        super().__init__(names, layout, kind=kind)
+        super().__init__(names, aliases, layout, kind=kind)
         self.vand = VecVandermonde2D(layout.ndof, uexps, vexps, layout.pts, layout.dirs)
         return
 
@@ -289,15 +316,15 @@ class RTBasis2D(Basis):
         """Add the declarations to the component"""
 
         ndof = self.layout.ndof
-        if self.kind == "input":
+        if self.kind == SolutionKind.INPUT:
             for name in self.names:
                 comp.add_input(name, shape=(2, ndof))
-        elif self.kind == "data":
+        elif self.kind == SolutionKind.DATA:
             for name in self.names:
                 comp.add_data(name, shape=(2, ndof))
-        elif self.kind == "multiplier":
+        elif self.kind == SolutionKind.CONSTRAINT:
             for name in self.names:
-                comp.add_constraint(f"res_{name}", shape=(2, ndof))
+                comp.add_constraint(name, shape=(2, ndof))
 
         comp.add_data("hdiv_signs", shape=(ndof,))
 
@@ -314,13 +341,13 @@ class RTBasis2D(Basis):
         soln = {}
         d = comp.data["hdiv_signs"]
         ndof = self.layout.ndof
-        for name in self.names:
-            if self.kind == "input":
+        for name, alias in zip(self.names, self.aliases):
+            if self.kind == SolutionKind.INPUT:
                 u = comp.inputs[name]
-            elif self.kind == "data":
+            elif self.kind == SolutionKind.DATA:
                 u = comp.data[name]
-            elif self.kind == "multiplier":
-                u = comp.constraints.get_multipliers()[f"res_{name}"]
+            elif self.kind == SolutionKind.CONSTRAINT:
+                u = comp.constraints.get_multipliers()[name]
 
             vx = d[0] * N[0, 0] * u[0, 0]
             vy = d[0] * N[1, 0] * u[1, 0]
@@ -331,20 +358,20 @@ class RTBasis2D(Basis):
                 vy = vy + d[i] * N[1, i] * u[1, i]
                 div = div + d[i] * (Nxi[0, i] * u[0, i] + Neta[1, i] * u[0, i])
 
-            soln[name] = HdivValue(vec=[vx, vy], div=div)
+            soln[alias] = HdivValue(vec=[vx, vy], div=div)
 
         return soln
 
     def transform(self, Jdict, orig):
         soln = {}
-        for name in self.names:
-            vec = orig[name].vec
-            div = orig[name].div
+        for alias in self.aliases:
+            vec = orig[alias].vec
+            div = orig[alias].div
             detJ = Jdict["detJ"]
             J = Jdict["J"]
             vx = (J[0][0] * vec[0] + J[0][1] * vec[1]) / detJ
             vy = (J[1][0] * vec[0] + J[1][1] * vec[1]) / detJ
-            soln[name] = HdivValue(vec=[vx, vy], div=div / detJ)
+            soln[alias] = HdivValue(vec=[vx, vy], div=div / detJ)
 
         return soln
 
@@ -364,7 +391,13 @@ class RTBasis2D(Basis):
 
 
 class QuadRTBasis(RTBasis2D):
-    def __init__(self, names: list[str], space: FunctionSpace, kind="input"):
+    def __init__(
+        self,
+        names: list[str],
+        aliases: list[str],
+        space: FunctionSpace,
+        kind: SolutionKind = SolutionKind.INPUT,
+    ):
         if not space.func_space is Space.HDIV:
             raise ValueError("Space must be H(div)")
         if space.degree == 1:
@@ -377,12 +410,18 @@ class QuadRTBasis(RTBasis2D):
             raise ValueError(f"Degree {space.degree} must be <= 2")
 
         layout = DofLayout.make_layout(space, CellType.QUADRILATERAL)
-        super().__init__(names, layout, uexps, vexps, kind=kind)
+        super().__init__(names, aliases, layout, uexps, vexps, kind=kind)
         return
 
 
 class TriangleRTBasis(RTBasis2D):
-    def __init__(self, names: list[str], space: FunctionSpace, kind="input"):
+    def __init__(
+        self,
+        names: list[str],
+        aliases: list[str],
+        space: FunctionSpace,
+        kind: SolutionKind = SolutionKind.INPUT,
+    ):
         if not space.func_space is Space.HDIV:
             raise ValueError("Space must be H(div)")
         if space.degree == 1:
@@ -413,7 +452,7 @@ class TriangleRTBasis(RTBasis2D):
             raise ValueError(f"Degree {space.degree} must be <= 2")
 
         layout = DofLayout.make_layout(space, CellType.TRIANGLE)
-        super().__init__(names, layout, uexps, vexps, kind=kind)
+        super().__init__(names, aliases, layout, uexps, vexps, kind=kind)
         return
 
 
@@ -441,31 +480,34 @@ class BasisCollection:
         return self.basis[0].compute_transform(geo)
 
 
-def make_basis(
-    solution_space: SolutionSpace, cell_type: CellType, kind: str = "input"
-) -> BasisCollection:
+def make_basis(solution_space: SolutionSpace, cell_type: CellType) -> BasisCollection:
     objs = []
 
-    for space in solution_space.get_spaces():
-        names = solution_space.get_names(space)
+    # Get the kind of variable from the solution
+    kind = solution_space.kind
+
+    # Create the basis collections
+    for comp_name in solution_space.get_component_names():
+        names, space = solution_space.get_fields_and_space(comp_name)
+        aliases = solution_space.alias_names(names)
 
         obj = None
         if space.func_space == Space.CONST:
-            obj = ConstantBasis(names, space, kind=kind)
+            obj = ConstantBasis(names, aliases, space, kind=kind)
         elif space.func_space == Space.H1 or space.func_space == Space.L2:
             if cell_type == CellType.SEGMENT:
-                obj = LagrangeBasis1D(names, space, kind=kind)
+                obj = LagrangeBasis1D(names, aliases, space, kind=kind)
             elif cell_type == CellType.TRIANGLE:
-                obj = TriangleLagrangeBasis(names, space, kind=kind)
+                obj = TriangleLagrangeBasis(names, aliases, space, kind=kind)
             elif cell_type == CellType.QUADRILATERAL:
-                obj = QuadLagrangeBasis(names, space, kind=kind)
+                obj = QuadLagrangeBasis(names, aliases, space, kind=kind)
             else:
                 raise NotImplementedError
         elif space.func_space == Space.HDIV:
             if cell_type == CellType.TRIANGLE:
-                obj = TriangleRTBasis(names, space, kind=kind)
+                obj = TriangleRTBasis(names, aliases, space, kind=kind)
             elif cell_type == CellType.QUADRILATERAL:
-                obj = QuadRTBasis(names, space, kind=kind)
+                obj = QuadRTBasis(names, aliases, space, kind=kind)
             else:
                 raise NotImplementedError
         else:

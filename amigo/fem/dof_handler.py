@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 import amigo as am
 import numpy as np
-from .fem_space import Space, Conformity, FunctionSpace, SolutionSpace
+from .fem_space import Space, Conformity, FunctionSpace, SolutionSpace, SolutionKind
 from .cell_types import DofLayout
 from .mesh import Mesh
 
@@ -97,11 +97,13 @@ class DofHandler:
 
         # Get the function space associated with the variable name
         space = self.solution_space.get_space(name)
-        block_ids = self.mesh.get_block_ids(domain)
 
         all_dof = []
-        for block_id in block_ids:
-            all_dof.extend(self._dof_conn[(space, block_id)])
+        if space is not None:
+            block_ids = self.mesh.get_block_ids(domain)
+
+            for block_id in block_ids:
+                all_dof.extend(self._dof_conn[(space, block_id)])
 
         return np.array(all_dof, dtype=np.int64)
 
@@ -316,7 +318,7 @@ class DofHandler:
 
         return mapping
 
-    def get_dirichlet_bcs(self):
+    def get_dirichlet_bcs(self, field_names=["u", "v", "w", "rx", "ry", "rz"]):
         """Get the dofs and values for the Dirichlet Boundary conditions"""
 
         # Boundary conditions on the degrees of freedom
@@ -368,22 +370,13 @@ class DofSource(am.Component):
 
 
 class DegreesOfFreedom:
-    def __init__(
-        self,
-        mesh: Mesh,
-        solution_space: SolutionSpace,
-        kind: str | list[str] = "input",
-    ):
+    def __init__(self, mesh: Mesh, solution_space: SolutionSpace):
         """
         Allocate the degrees of freedom on the mesh
         """
 
         self.mesh = mesh
         self.solution_space = solution_space
-        if isinstance(kind, str):
-            self.kind = [kind]
-        else:
-            self.kind = kind
 
         # Create the DOF handler
         self.dof_handler = DofHandler(mesh, solution_space)
@@ -394,9 +387,12 @@ class DegreesOfFreedom:
         return self.dof_handler
 
     def add_source(self, model: am.Model):
-        for space in self.solution_space.get_spaces():
-            comp_name = self.solution_space.get_component_name(space)
-            names = self.solution_space.get_names(space)
+
+        soln_space = self.solution_space
+        kind = soln_space.kind
+
+        for comp_name in soln_space.get_component_names():
+            names, space = soln_space.get_fields_and_space(comp_name)
 
             if len(names) == 0:
                 continue
@@ -412,13 +408,13 @@ class DegreesOfFreedom:
                     domain_names = self.mesh.get_domain_names()
                     input_names, data_names = [], []
                     con_names, output_names = [], []
-                    if "input" in self.kind:
+                    if kind == SolutionKind.INPUT:
                         input_names = domain_names
-                    if "data" in self.kind:
+                    if kind == SolutionKind.DATA:
                         data_names = domain_names
-                    if "multiplier" in self.kind:
-                        con_names = [f"res_{name}" for name in domain_names]
-                    if "output" in self.kind:
+                    if kind == SolutionKind.CONSTRAINT:
+                        con_names = domain_names
+                    if kind == kind == SolutionKind.OUTPUT:
                         output_names = domain_names
 
                     dof_src = DofSource(
@@ -429,18 +425,17 @@ class DegreesOfFreedom:
                     )
                     sub_model.add_component(data_name, 1, dof_src)
 
-                sub_model_name = comp_name
-                model.add_model(sub_model_name, sub_model)
+                model.add_model(comp_name, sub_model)
             else:
                 input_names, data_names = [], []
                 con_names, output_names = [], []
-                if "input" in self.kind:
+                if kind == SolutionKind.INPUT:
                     input_names = names
-                if "data" in self.kind:
+                if kind == SolutionKind.DATA:
                     data_names = names
-                if "multiplier" in self.kind:
-                    con_names = [f"res_{name}" for name in names]
-                if "output" in self.kind:
+                if kind == SolutionKind.CONSTRAINT:
+                    con_names = names
+                if kind == kind == SolutionKind.OUTPUT:
                     output_names = names
 
                 # Create the source component
@@ -464,11 +459,13 @@ class DegreesOfFreedom:
         return
 
     def link_dof(self, model: am.Model, block_id: int, elem_name: str):
+
+        soln_space = self.solution_space
+        kind = soln_space.kind
         domain = self.mesh.get_domain_name(block_id)
 
-        for space in self.solution_space.get_spaces():
-            comp_name = self.solution_space.get_component_name(space)
-            names = self.solution_space.get_names(space)
+        for comp_name in soln_space.get_component_names():
+            names, space = soln_space.get_fields_and_space(comp_name)
             if len(names) == 0:
                 continue
 
@@ -484,12 +481,12 @@ class DegreesOfFreedom:
 
             else:
                 names_list = []
-                if "input" in self.kind:
+                if kind == SolutionKind.INPUT:
                     names_list.append(names)
-                if "data" in self.kind:
+                if kind == SolutionKind.DATA:
                     names_list.append(names)
-                if "multiplier" in self.kind:
-                    names_list.append([f"res_{name}" for name in names])
+                if kind == SolutionKind.CONSTRAINT:
+                    names_list.append(names)
 
                 if space.func_space == Space.CONST:
                     # Fake the connectivity for the constant case
@@ -521,7 +518,7 @@ class DegreesOfFreedom:
                                 src_indices=conn,
                             )
 
-                if "output" in self.kind:
+                if kind == SolutionKind.OUTPUT:
                     if space.func_space == Space.H1 or space.func_space == Space.L2:
                         for name in names:
                             for dim in range(conn.shape[1]):

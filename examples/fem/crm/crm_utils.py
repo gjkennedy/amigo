@@ -7,6 +7,7 @@ from amigo.fem import (
     FunctionSpace,
     Space,
     Conformity,
+    Formulation,
 )
 from amigo.fem.elements import MITCShell
 from amigo.fem.visualization import build_cell_grid
@@ -19,6 +20,13 @@ def traction(soln, geo=None, data=None):
     return -w * fz
 
 
+def traction_weak(test, soln, geo=None, data=None):
+    w_t = test["w"].value
+    fz = 10e3  # 1 kN / m^2
+
+    return -w_t * fz
+
+
 class IsoConstitutive:
     def __init__(
         self,
@@ -29,6 +37,7 @@ class IsoConstitutive:
         penalty=1e-4,
         rho=2700.0,
         allow=120e6,
+        form="reduced",
     ):
 
         self.thickness_scale = thickness_scale
@@ -38,10 +47,14 @@ class IsoConstitutive:
         self.penalty = penalty
         self.rho = rho
         self.allow = allow
+        self.form = form
 
     def constitutive(self, soln, data=None, geo=None):
         # Evaluate the constitutive properties based on the thickness
-        t = self.thickness_scale * data["t"].value
+        if self.form == "full":
+            t = self.thickness_scale * soln["t"].value
+        else:
+            t = self.thickness_scale * data["t"].value
 
         G = 0.5 * self.E / (1.0 + self.nu)
         D = self.E / (1.0 - self.nu**2)
@@ -81,7 +94,10 @@ class IsoConstitutive:
         return vm
 
     def von_mises(self, soln, data=None, geo=None):
-        t = self.thickness_scale * data["t"].value
+        if self.form == "full":
+            t = self.thickness_scale * soln["t"].value
+        else:
+            t = self.thickness_scale * data["t"].value
 
         # Planar strains
         ex0 = soln["ex"].value
@@ -103,7 +119,11 @@ class IsoConstitutive:
         return {"stress": stress}
 
     def pointwise_mass(self, soln, data=None, geo=None):
-        t = self.thickness_scale * data["t"].value
+        if self.form == "full":
+            t = self.thickness_scale * soln["t"].value
+        else:
+            t = self.thickness_scale * data["t"].value
+
         return {"mass": self.rho * t}
 
 
@@ -147,39 +167,39 @@ def build_crm_model(filename="CRM_box_2nd.bdf", build=False):
     }
     problem.add_integrand("traction", domains, elem_objs=elem_objs)
 
-    # Add a field output
-    L2 = FunctionSpace(func_space=Space.L2, degree=0)
-    output_space = SolutionSpace({"output": {"stress": L2}}, domains=domains)
-    output_objs = {
-        ctype: mitc_shell.create_element_field_output(
-            "stress",
-            ctype,
-            soln_space=soln_space,
-            data_space=data_space,
-            output_space=output_space,
-            output_function=constitutive_obj.von_mises,
-        )
-    }
+    # # Add a field output
+    # L2 = FunctionSpace(func_space=Space.L2, degree=0)
+    # output_space = SolutionSpace({"output": {"stress": L2}}, domains=domains)
+    # output_objs = {
+    #     ctype: mitc_shell.create_element_field_output(
+    #         "stress",
+    #         ctype,
+    #         soln_space=soln_space,
+    #         data_space=data_space,
+    #         output_space=output_space,
+    #         output_function=constitutive_obj.von_mises,
+    #     )
+    # }
 
-    problem.add_field_output(
-        "stress", output_space, domains=domains, output_objs=output_objs
-    )
+    # problem.add_field_output(
+    #     "stress", output_space, domains=domains, output_objs=output_objs
+    # )
 
-    # Add an integrated output
-    output_objs = {
-        ctype: mitc_shell.create_element_output(
-            name="Mass",
-            ctype=ctype,
-            output_names=["mass"],
-            output_function=constitutive_obj.pointwise_mass,
-            data_space=data_space,
-        )
-    }
+    # # Add an integrated output
+    # output_objs = {
+    #     ctype: mitc_shell.create_element_output(
+    #         name="Mass",
+    #         ctype=ctype,
+    #         output_names=["mass"],
+    #         output_function=constitutive_obj.pointwise_mass,
+    #         data_space=data_space,
+    #     )
+    # }
 
-    names = ["mass"]
-    problem.add_integrated_output(
-        "mass", domains=domains, output_names=names, output_objs=output_objs
-    )
+    # names = ["mass"]
+    # problem.add_integrated_output(
+    #     "mass", domains=domains, output_names=names, output_objs=output_objs
+    # )
 
     # Add the shell normals
     MITCShell.add_shell_normals(problem, domains)
@@ -213,20 +233,36 @@ def build_crm_full_space_model(filename="CRM_box_2nd.bdf", build=False):
     # Create the shell element
     ctype = CellType.QUADRILATERAL
     mitc_shell = MITCShell(constitutive=constitutive_obj.constitutive)
-    soln_space, geo_space, data_space, output_space = mitc_shell.get_default_spaces()
+    _, geo_space, data_space, output_space = mitc_shell.get_default_spaces()
 
-    # Set up the data space so that it's constant over each component
+    # Set the custom solution space object
+    H1 = FunctionSpace(func_space=Space.H1, degree=1, conformity=Conformity.GLOBAL)
     const = FunctionSpace(func_space=Space.CONST, conformity=Conformity.COMPONENT)
     data_space = SolutionSpace({"data": {"t": const}})
+    soln_space = SolutionSpace({"soln": {("u", "v", "w", "rx", "ry", "rz"): H1}})
+    # soln_space = SolutionSpace(
+    #     {"soln": {("u", "v", "w", "rx", "ry", "rz"): H1}, "thickness": {"t": const}},
+    # )
 
     # Compute the output
-    module_name = "crm_module"
-    problem = Problem(module_name, mesh, soln_space, geo_space, data_space)
+    module_name = "crm_full_space_module"
+    problem = Problem(
+        module_name,
+        mesh,
+        soln_space,
+        geo_space,
+        data_space,
+        formulation=Formulation.WEAK,
+    )
 
     # Add the shell element
     elem_objs = {
         ctype: mitc_shell.create_element(
-            name="Shell", ctype=ctype, soln_space=soln_space, data_space=data_space
+            name="Shell",
+            ctype=ctype,
+            soln_space=soln_space,
+            data_space=data_space,
+            formulation=Formulation.WEAK,
         )
     }
     problem.add_integrand("shell", domains, elem_objs=elem_objs)
@@ -238,44 +274,45 @@ def build_crm_full_space_model(filename="CRM_box_2nd.bdf", build=False):
             ctype=ctype,
             soln_space=soln_space,
             data_space=data_space,
-            integrand=traction,
+            integrand=traction_weak,
+            formulation=Formulation.WEAK,
         )
     }
     problem.add_integrand("traction", domains, elem_objs=elem_objs)
 
-    # Add a field output
-    L2 = FunctionSpace(func_space=Space.L2, degree=0)
-    output_space = SolutionSpace({"output": {"stress": L2}}, domains=domains)
-    output_objs = {
-        ctype: mitc_shell.create_element_field_output(
-            "stress",
-            ctype,
-            soln_space=soln_space,
-            data_space=data_space,
-            output_space=output_space,
-            output_function=constitutive_obj.von_mises,
-        )
-    }
+    # # Add a field output
+    # L2 = FunctionSpace(func_space=Space.L2, degree=0)
+    # output_space = SolutionSpace({"output": {"stress": L2}}, domains=domains)
+    # output_objs = {
+    #     ctype: mitc_shell.create_element_field_output(
+    #         "stress",
+    #         ctype,
+    #         soln_space=soln_space,
+    #         data_space=data_space,
+    #         output_space=output_space,
+    #         output_function=constitutive_obj.von_mises,
+    #     )
+    # }
 
-    problem.add_field_output(
-        "stress", output_space, domains=domains, output_objs=output_objs
-    )
+    # problem.add_field_output(
+    #     "stress", output_space, domains=domains, output_objs=output_objs
+    # )
 
-    # Add an integrated output
-    output_objs = {
-        ctype: mitc_shell.create_element_output(
-            name="Mass",
-            ctype=ctype,
-            output_names=["mass"],
-            output_function=constitutive_obj.pointwise_mass,
-            data_space=data_space,
-        )
-    }
+    # # Add an integrated output
+    # output_objs = {
+    #     ctype: mitc_shell.create_element_output(
+    #         name="Mass",
+    #         ctype=ctype,
+    #         output_names=["mass"],
+    #         output_function=constitutive_obj.pointwise_mass,
+    #         data_space=data_space,
+    #     )
+    # }
 
-    names = ["mass"]
-    problem.add_integrated_output(
-        "mass", domains=domains, output_names=names, output_objs=output_objs
-    )
+    # names = ["mass"]
+    # problem.add_integrated_output(
+    #     "mass", domains=domains, output_names=names, output_objs=output_objs
+    # )
 
     # Add the shell normals
     MITCShell.add_shell_normals(problem, domains)

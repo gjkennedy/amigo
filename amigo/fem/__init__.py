@@ -5,6 +5,7 @@ from .fem_space import (
     Conformity,
     FunctionSpace,
     SolutionSpace,
+    SolutionKind,
     Formulation,
 )
 from .cell_types import CellType
@@ -46,6 +47,7 @@ __all__ = [
     Conformity,
     FunctionSpace,
     SolutionSpace,
+    SolutionKind,
     Formulation,
     ConstValue,
     H1Value,

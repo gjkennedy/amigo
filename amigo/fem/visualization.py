@@ -106,16 +106,14 @@ def build_grid(
     geo_handler = problem.geo_dof.get_dof_handler()
 
     # Try to find what the user requested to plot
-    space, handler = None, None
-    comp_name = problem.soln_space.get_component_name(name)
-    if comp_name is not None:
-        space = problem.soln_space.get_space(name)
-        handler = problem.soln_dof.get_dof_handler()
-    else:
-        comp_name = problem.geo_space.get_component_name(name)
-        if comp_name is not None:
-            space = problem.geo_space.get_space(name)
-            handler = problem.geo_dof.get_dof_handler()
+    space, handler, comp_name = (None, None, None)
+    for space_name, space_obj in problem.spaces.items():
+        for comp in space_obj.get_component_names():
+            names, space_type = space_obj.get_fields_and_space(comp)
+            if name in names:
+                comp_name = comp
+                space = space_type
+                handler = problem.dofs[space_name].get_dof_handler()
 
     if space is None:
         raise ValueError(f"Could not find field {name}")

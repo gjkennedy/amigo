@@ -120,11 +120,14 @@ class LineQuadrature(Quadrature):
         return self.weights[n], [self.xi[n]]
 
 
-def make_quadrature(space: SolutionSpace, cell_type: CellType) -> Quadrature:
+def make_quadrature(
+    spaces: dict[str, SolutionSpace], cell_type: CellType
+) -> Quadrature:
     max_degree = 0
-    for func in space.get_spaces():
-        if func.degree > max_degree:
-            max_degree = func.degree
+    for name in spaces:
+        for func in spaces[name].get_spaces():
+            if func.degree > max_degree:
+                max_degree = func.degree
 
     if cell_type == CellType.SEGMENT:
         return LineQuadrature(max_degree + 1)

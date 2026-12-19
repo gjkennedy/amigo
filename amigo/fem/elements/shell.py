@@ -187,7 +187,7 @@ class ShellSolnBasis(QuadLagrangeBasis):
             elif self.kind == "data":
                 u = comp.data[name]
             elif self.kind == "multiplier":
-                u = comp.constraints.get_multipliers()[f"res_{name}"]
+                u = comp.constraints.get_multipliers()[name]
 
             soln[name] = H1Value(
                 value=dot_product(u, N, n=nnodes),
@@ -607,13 +607,13 @@ class MITCShell:
 
         test_basis = None
         if formulation == Formulation.WEAK:
-            test_basis = make_basis(soln_space, ctype, kind="multiplier")
+            test_basis = ShellSolnBasis(kind="multiplier", degree=degree)
 
         if integrand is None:
             if formulation == Formulation.POTENTIAL:
                 integrand = self.potential
             else:
-                raise NotImplementedError
+                integrand = self.weak
 
         shell_obj = MITCElement(
             name,
@@ -750,6 +750,83 @@ class MITCShell:
         theta_rot = soln["theta_rot"].value
         rot = (rx * nx + ry * ny + rz * nz) / am.sqrt(nx**2 + ny**2 + nz**2)
         Ud = 0.5 * kdrill * (rot - theta_rot) ** 2
+
+        return Um + Ub + Us + Ud
+
+    def weak(self, test, soln, data=None, geo=None):
+        nx = geo["nx"].value
+        ny = geo["ny"].value
+        nz = geo["nz"].value
+
+        rx = soln["rx"].value
+        ry = soln["ry"].value
+        rz = soln["rz"].value
+
+        # Gradients for the bending terms
+        u1x, u1y = soln["u1"].grad
+        v1x, v1y = soln["v1"].grad
+
+        # In-plane strains from MITC interpolation
+        ex = soln["ex"].value
+        ey = soln["ey"].value
+        gxy = soln["gxy"].value
+
+        # Shear strains from MITC interpolation
+        gxz = soln["gxz"].value
+        gyz = soln["gyz"].value
+
+        # Drill rotation
+        theta_rot = soln["theta_rot"].value
+
+        # Test values
+        rx_t = test["rx"].value
+        ry_t = test["ry"].value
+        rz_t = test["rz"].value
+
+        # Gradients for the bending terms
+        u1x_t, u1y_t = test["u1"].grad
+        v1x_t, v1y_t = test["v1"].grad
+
+        # In-plane strains from MITC interpolation
+        ex_t = test["ex"].value
+        ey_t = test["ey"].value
+        gxy_t = test["gxy"].value
+
+        # Shear strains from MITC interpolation
+        gxz_t = test["gxz"].value
+        gyz_t = test["gyz"].value
+
+        # Drill rotation
+        theta_rot_t = test["theta_rot"].value
+
+        kx = u1x
+        ky = v1y
+        kxy = u1y + v1x
+
+        kx_t = u1x_t
+        ky_t = v1y_t
+        kxy_t = u1y_t + v1x_t
+
+        (A11, A12, A22, A66), (D11, D12, D22, D66), (As44, As55), kdrill = (
+            self.constitutive(soln, data=data, geo=geo)
+        )
+
+        # Compute the in-plane energy
+        Um = A11 * ex * ex_t + A12 * (ex_t * ey + ex * ey_t)
+        Um = Um + A22 * ey * ey_t + A66 * gxy * gxy_t
+
+        # Compute the bending energy
+        Ub = D11 * kx * kx_t + D12 * (kx_t * ky + kx * ky_t)
+        Ub = Ub + D22 * ky * ky_t + D66 * kxy * kxy_t
+
+        # Compute the shear energy
+        Us = As44 * gyz * gyz_t + As55 * gxz * gxz_t
+
+        # Compute the drill penalty
+        tmp = am.sqrt(nx**2 + ny**2 + nz**2)
+        rot = (rx * nx + ry * ny + rz * nz) / tmp
+        rot_t = (rx_t * nx + ry_t * ny + rz_t * nz) / tmp
+        Ud = kdrill * (rot - theta_rot) * (rot_t - theta_rot_t)
 
         return Um + Ub + Us + Ud
 

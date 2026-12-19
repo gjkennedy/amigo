@@ -1,9 +1,15 @@
 import argparse
 import amigo as am
 import numpy as np
-from amigo.fem import SolutionSpace, Mesh, Problem, Formulation
-from scipy.sparse.linalg import spsolve
-import matplotlib.pyplot as plt
+from amigo.fem import (
+    SolutionSpace,
+    Mesh,
+    Problem,
+    Formulation,
+    FunctionSpace,
+    Space,
+    SolutionKind,
+)
 from amigo.fem.visualization import build_grid
 
 
@@ -35,11 +41,10 @@ def generate_mesh():
     gmsh.finalize()
 
 
-def integrand(test, soln, data=None, geo=None):
+def integrand(geo, soln=None, test=None):
     v = test["u"].value
     vx = test["u"].grad
 
-    u = soln["u"].value
     ux = soln["u"].grad
 
     x = geo["x"].value
@@ -65,20 +70,19 @@ args = parser.parse_args()
 if args.generate_mesh:
     generate_mesh()
 
+# Create finite-element space
+H1 = FunctionSpace(func_space=Space.H1, degree=1)
+
 # Create the solution spaces
-soln_space = SolutionSpace({"soln": {"u": "H1"}}, degree=1)
-geo_space = SolutionSpace({"geo": {("x", "y"): "H1"}}, degree=1)
+geo_space = SolutionSpace({"coordinates": {("x", "y"): H1}}, kind=SolutionKind.DATA)
+soln_space = SolutionSpace({"displacement": {"u": H1}}, kind=SolutionKind.INPUT)
+
+# Add the test and solution spaces
+spaces = {"soln": soln_space, "test": soln_space.create_test_space()}
 
 # Load the plate
 mesh = Mesh("plate.inp")
-
-problem = Problem(
-    "poisson",
-    mesh,
-    soln_space,
-    geo_space,
-    formulation=Formulation.WEAK,
-)
+problem = Problem("poisson", mesh, geo_space, spaces, formulation=Formulation.WEAK)
 
 problem.add_integrand("poisson", ["SURFACE1"], integrand)
 

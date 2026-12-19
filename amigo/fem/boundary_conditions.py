@@ -146,13 +146,16 @@ class BoundaryConditions:
         if self.bc_type == "dirichlet":
             # Add boundary conditions from the input specification
             for name in self.input_names:
-                dof = self._get_target_dof(name, self.domains)
-
-                # Fix the DOF
                 comp_name = solution_space.get_component_name(name)
-                model.add_fixed(f"{comp_name}.{name}", dof)
-                if self.formulation == Formulation.WEAK:
-                    model.add_fixed(f"{comp_name}.res_{name}", dof)
+                if comp_name is not None:
+                    dof = self._get_target_dof(name, self.domains)
+                    model.add_fixed(f"{comp_name}.{name}", dof)
+                else:
+                    resolved = solution_space.resolve_names(name)
+                    if resolved is not None:
+                        comp_name = solution_space.get_component_name(resolved)
+                        dof = self._get_target_dof(resolved, self.domains)
+                        model.add_fixed(f"{comp_name}.{resolved}", dof)
         else:
             for name in self.input_names:
                 comp_name = solution_space.get_component_name(name)

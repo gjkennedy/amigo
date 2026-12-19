@@ -1,5 +1,13 @@
 import numpy as np
-from amigo.fem import Problem, Mesh, basis, build_grid
+from amigo.fem import (
+    Problem,
+    Mesh,
+    FunctionSpace,
+    Space,
+    SolutionSpace,
+    SolutionKind,
+    build_grid,
+)
 import amigo as am
 import argparse
 
@@ -32,7 +40,7 @@ def generate_mesh():
     gmsh.finalize()
 
 
-def potential(soln, data=None, geo=None):
+def potential(geo, soln=None, data=None):
     u = soln["u"].value
     ux, uy = soln["u"].grad
 
@@ -61,14 +69,18 @@ args = parser.parse_args()
 if args.generate_mesh:
     generate_mesh()
 
-# Initialize the spaces (same for all domains)
-soln_space = basis.SolutionSpace({"soln": {"u": "H1"}})
-geo_space = basis.SolutionSpace({"geo": {("x", "y"): "H1"}})
-data_space = None
+# Create finite-element space
+H1 = FunctionSpace(func_space=Space.H1, degree=1)
+
+# Create the solution spaces
+geo_space = SolutionSpace({"coordinates": {("x", "y"): H1}}, kind=SolutionKind.DATA)
+soln_space = SolutionSpace({"displacement": {"u": H1}}, kind=SolutionKind.INPUT)
+
+spaces = {"soln": soln_space}
 
 # Create the problem class
 mesh = Mesh("plate.inp")
-problem = Problem("poisson", mesh, soln_space, geo_space, data_space)
+problem = Problem("poisson", mesh, geo_space, spaces)
 
 problem.add_integrand("poisson", ["SURFACE1"], potential)
 
