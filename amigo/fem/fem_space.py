@@ -32,6 +32,8 @@ class FunctionSpace:
     func_space: Space
     degree: int = 1
     conformity: Conformity = Conformity.GLOBAL
+    lower: float | None = None
+    upper: float | None = None
 
 
 class SolutionSpace:

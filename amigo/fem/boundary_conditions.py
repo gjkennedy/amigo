@@ -98,7 +98,7 @@ class BoundaryConditions:
     def __init__(
         self,
         bc_type: str,
-        input_names: list[str],
+        field_names: list[str],
         domains: str | list[str],
         dof_handler: DofHandler,
         formulation: Formulation = Formulation.POTENTIAL,
@@ -107,7 +107,7 @@ class BoundaryConditions:
     ):
         # Check if the name of the boundary conditions is recognized
         self.bc_type = bc_type
-        self.input_names = input_names
+        self.field_names = field_names
         if isinstance(domains, str):
             self.domains = [domains]
         else:
@@ -145,7 +145,7 @@ class BoundaryConditions:
 
         if self.bc_type == "dirichlet":
             # Add boundary conditions from the input specification
-            for name in self.input_names:
+            for name in self.field_names:
                 comp_name = solution_space.get_component_name(name)
                 if comp_name is not None:
                     dof = self._get_target_dof(name, self.domains)
@@ -157,7 +157,7 @@ class BoundaryConditions:
                         dof = self._get_target_dof(resolved, self.domains)
                         model.add_fixed(f"{comp_name}.{resolved}", dof)
         else:
-            for name in self.input_names:
+            for name in self.field_names:
                 comp_name = solution_space.get_component_name(name)
                 left_dofs, right_dofs = self.callback(
                     name, self.domains, self.dof_handler
@@ -173,7 +173,7 @@ class BoundaryConditions:
 
                 elif self.bc_type == "scaled":
                     class_name = f"ScaledBC"
-                    bc_src = ScaledBC(class_name, self.input_names, scale=self.scale)
+                    bc_src = ScaledBC(class_name, self.field_names, scale=self.scale)
 
                     if len(left_dofs) > 0:
                         model.add_component(f"{bc_name}", len(left_dofs), bc_src)

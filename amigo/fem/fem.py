@@ -47,22 +47,54 @@ class Problem:
         for name in self.dofs:
             self.dofs[name].add_source(self._model)
 
-        # TODO: Extract any dirichlet boundary conditions direct from the DofHandler.
+        # Extract any dirichlet boundary conditions direct from the DofHandler.
         # These are set in the input file
-        # handlers = [self.soln_dof.get_dof_handler()]
-        # if self.test_dof is not None:
-        #     handlers.append(self.test_dof.get_dof_handler())
-
-        # for dof_handler in handlers:
-        #     bcs = dof_handler.get_dirichlet_bcs()
-        #     if len(bcs) > 0:
-        #         for name in bcs:
-        #             comp_name = self.soln_space.get_component_name(name)
-        #             self._model.add_fixed(f"{comp_name}.{name}", bcs[name].dofs)
+        for name in self.dofs:
+            dof_handler = self.dofs[name].get_dof_handler()
+            bcs = dof_handler.get_dirichlet_bcs()
+            if len(bcs) > 0:
+                for bc_name in bcs:
+                    comp_name = self.spaces[name].get_component_name(bc_name)
+                    if comp_name is not None:
+                        self._model.add_fixed(
+                            f"{comp_name}.{bc_name}", bcs[bc_name].dofs
+                        )
+                    else:
+                        # Try to see if this is an alias
+                        cannonical = self.spaces[name].resolve_names(bc_name)
+                        comp_name = self.spaces[name].get_component_name(cannonical)
+                        if comp_name is not None:
+                            self._model.add_fixed(
+                                f"{comp_name}.{cannonical}", bcs[bc_name].dofs
+                            )
 
         return
 
-    def _create_element_objs(self, name, domains, integrand, elem_objs={}):
+    def _get_spaces(self, space_names: str | list[str] | None):
+        # Use only the selected spaces
+        if space_names is None:
+            spaces = self.spaces
+        else:
+            if isinstance(space_names, str):
+                space_names = [space_names]
+
+            for comp_name in space_names:
+                if comp_name not in self.spaces.keys():
+                    raise ValueError(f"Space {comp_name} not found")
+
+            spaces = {name_: self.spaces[name_] for name_ in space_names}
+        return spaces
+
+    def _process_input_objs(self, elem_objs):
+        # Add the element objects to an internal object so as not to
+        # modify the default argument
+        element_objs = {}
+        for elem_name, obj in elem_objs.items():
+            element_objs[elem_name] = obj
+
+        return element_objs
+
+    def _create_element_objs(self, name, spaces, domains, integrand, elem_objs={}):
         # Figure out the cell types that we need
         ctypes = self.mesh.get_cell_types(domains)
 
@@ -81,12 +113,10 @@ class Problem:
             geo_basis = make_basis(self.geo_space, ctype)
 
             # Create the basis list for each space
-            basis = {
-                name: make_basis(space, ctype) for name, space in self.spaces.items()
-            }
+            basis = {name_: make_basis(spaces[name_], ctype) for name_ in spaces}
 
             # Get the quadrature rule
-            quadrature = make_quadrature(self.spaces, ctype)
+            quadrature = make_quadrature(spaces, ctype)
 
             # Create the element object
             obj = FiniteElement(elem_name, geo_basis, basis, quadrature, integrand)
@@ -102,9 +132,13 @@ class Problem:
         domains: list[str] | None = None,
         integrand=None,
         elem_objs: dict = {},
+        space_names: str | list[str] | None = None,
     ):
+        spaces = self._get_spaces(space_names)
+        elem_objs = self._process_input_objs(elem_objs)
+
         # Build the element objects, if needed
-        self._create_element_objs(name, domains, integrand, elem_objs)
+        self._create_element_objs(name, spaces, domains, integrand, elem_objs)
 
         for block_id in self.mesh.get_block_ids(domains):
             ctype = self.mesh.get_cell_type(block_id)
@@ -117,11 +151,11 @@ class Problem:
 
             # Link the geometry and general dofs
             self.geo_dof.link_dof(self._model, block_id, comp_name)
-            for name in self.dofs:
-                self.dofs[name].link_dof(self._model, block_id, comp_name)
+            for space_name in spaces:
+                self.dofs[space_name].link_dof(self._model, block_id, comp_name)
 
-                dof_handler = self.dofs[name].get_dof_handler()
-                soln_space = self.spaces[name]
+                dof_handler = self.dofs[space_name].get_dof_handler()
+                soln_space = spaces[space_name]
 
                 # Loop through and check if signs need to be set on any of the spaces
                 for space in soln_space.get_spaces():
@@ -135,19 +169,22 @@ class Problem:
     def add_boundary_condition(
         self,
         bc_type: str,
-        input_names: str | list[str],
+        field_names: str | list[str],
         domains: str | list[str] | None,
+        space_names: str | list[str] | None = None,
         callback=None,
         scale=None,
         bc_name=None,
     ):
-        for dof_name in self.dofs:
-            dof_handler = self.dofs[dof_name].get_dof_handler()
+        spaces = self._get_spaces(space_names)
+
+        for comp_name in spaces:
+            dof_handler = self.dofs[comp_name].get_dof_handler()
 
             # Build the boundary condition object
             bcs = BoundaryConditions(
                 bc_type=bc_type,
-                input_names=input_names,
+                field_names=field_names,
                 domains=domains,
                 callback=callback,
                 scale=scale,
@@ -160,7 +197,7 @@ class Problem:
         return
 
     def _create_output_objs(
-        self, name, domains, output_names, output_func, output_objs
+        self, name, spaces, domains, output_names, output_func, output_objs
     ):
         # Figure out the cell types that we need
         ctypes = self.mesh.get_cell_types(domains)
@@ -174,12 +211,10 @@ class Problem:
 
             # Make the geometry and solution basis classes
             geo_basis = make_basis(self.geo_space, ctype)
-            basis = {
-                name: make_basis(space, ctype) for name, space in self.spaces.items()
-            }
+            basis = {name_: make_basis(spaces[name_], ctype) for name_ in spaces}
 
             # Create the quadrature instance
-            quadrature = make_quadrature(self.spaces, ctype)
+            quadrature = make_quadrature(spaces, ctype)
 
             # Create the output object
             obj = FiniteElementOutput(
@@ -198,12 +233,17 @@ class Problem:
         output_names: list[str] = [],
         output_func=None,
         output_objs: dict = {},
+        space_names: str | list[str] | None = None,
     ):
         """
         Add integrated functional outputs to the model and link them.
         """
+        spaces = self._get_spaces(space_names)
+        output_objs = self._process_input_objs(output_objs)
 
-        self._create_output_objs(name, domains, output_names, output_func, output_objs)
+        self._create_output_objs(
+            name, spaces, domains, output_names, output_func, output_objs
+        )
 
         # Add the outputs component
         self._model.add_component(name, 1, DofSource(output_names=output_names))
@@ -219,12 +259,11 @@ class Problem:
 
             # Link all the element dof to the component
             self.geo_dof.link_dof(self._model, block_id, comp_name)
-            for dof_name in self.dofs:
-                self.dofs[dof_name].link_dof(self._model, block_id, comp_name)
+            for space_name in spaces:
+                self.dofs[space_name].link_dof(self._model, block_id, comp_name)
 
             # Link the outputs
             for out_name in output_names:
-                print(f"{comp_name}.{out_name}", f"{name}.{out_name}[0]")
                 self._model.link(f"{comp_name}.{out_name}", f"{name}.{out_name}[0]")
 
         return
@@ -232,7 +271,8 @@ class Problem:
     def _create_field_output_objs(
         self,
         name,
-        domains: str | list[str] | None,
+        spaces,
+        domains,
         output_space: SolutionSpace,
         output_func,
         output_objs: dict = {},
@@ -253,9 +293,7 @@ class Problem:
             # Get the basis objects for the element type
             # Make the geometry and solution basis classes
             geo_basis = make_basis(self.geo_space, ctype)
-            basis = {
-                name: make_basis(space, ctype) for name, space in self.spaces.items()
-            }
+            basis = {name_: make_basis(spaces[name_], ctype) for name_ in spaces}
             output_basis = make_basis(output_space, ctype)
 
             # Create the output object
@@ -275,9 +313,16 @@ class Problem:
         domains: None | str | list[str] | _UnsetArgType = None,
         output_func=None,
         output_objs: dict = {},
+        space_names: str | list[str] | None = None,
     ):
-        if output_space.kind != SolutionKind.OUTPUT:
-            raise ValueError("Output space must be kind = SolutionKind.OUTPUT")
+        if (
+            output_space.kind != SolutionKind.OUTPUT
+            or output_space.kind != SolutionKind.CONSTRAINT
+        ):
+            raise ValueError("Output space must be kind = OUTPUT or CONSTRAINT")
+
+        spaces = self._get_spaces(space_names)
+        output_objs = self._process_input_objs(output_objs)
 
         # Create the output dof
         output_dof = DegreesOfFreedom(self.mesh, output_space)
@@ -287,7 +332,7 @@ class Problem:
         if domains is _UNSETARG:
             domains = output_space.get_domains()
         self._create_field_output_objs(
-            name, domains, output_space, output_func, output_objs
+            name, spaces, domains, output_space, output_func, output_objs
         )
 
         # Add the element component objects
@@ -302,8 +347,8 @@ class Problem:
 
             # Link the geometry and general dofs
             self.geo_dof.link_dof(self._model, block_id, comp_name)
-            for name in self.dofs:
-                self.dofs[name].link_dof(self._model, block_id, comp_name)
+            for space_name in spaces:
+                self.dofs[space_name].link_dof(self._model, block_id, comp_name)
 
             # Link the output dof
             output_dof.link_dof(self._model, block_id, comp_name)

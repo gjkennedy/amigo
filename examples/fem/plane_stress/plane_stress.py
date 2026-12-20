@@ -145,9 +145,10 @@ if args.generate_mesh:
     generate_mesh()
 
 
-# Two displacement DOFs per node
+# H1 function space
 H1 = FunctionSpace(func_space=Space.H1, degree=1)
 
+# Solution spaces
 geo_space = SolutionSpace({"coordinates": {("x", "y"): H1}}, kind=SolutionKind.DATA)
 soln_space = SolutionSpace({"displacement": {("u", "v"): H1}}, kind=SolutionKind.INPUT)
 data_space = SolutionSpace({"thickness": {"t": H1}}, kind=SolutionKind.DATA)

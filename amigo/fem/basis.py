@@ -57,6 +57,7 @@ class Basis:
         self,
         names: str | list[str],
         aliases: str | list[str],
+        space: FunctionSpace,
         layout: DofLayout,
         kind: SolutionKind = SolutionKind.INPUT,
     ):
@@ -73,6 +74,7 @@ class Basis:
         if len(self.names) != len(self.aliases):
             raise ValueError("Length of names and aliases must be the same")
 
+        self.space = space
         self.layout = layout
         self.kind = kind
 
@@ -80,26 +82,33 @@ class Basis:
         """Add the declarations to the component"""
 
         ndof = self.layout.ndof
+
+        kwargs = {}
+        if self.space.lower is not None:
+            kwargs["lower"] = (self.space.lower,) * ndof
+        if self.space.upper is not None:
+            kwargs["upper"] = (self.space.upper,) * ndof
+
         if self.kind == SolutionKind.INPUT:
             for name in self.names:
-                comp.add_input(name, shape=(ndof,))
+                comp.add_input(name, shape=(ndof,), **kwargs)
         elif self.kind == SolutionKind.DATA:
             for name in self.names:
-                comp.add_data(name, shape=(ndof,))
+                comp.add_data(name, shape=(ndof,), **kwargs)
         elif self.kind == SolutionKind.CONSTRAINT:
             for name in self.names:
-                comp.add_constraint(name, shape=(ndof,))
+                comp.add_constraint(name, shape=(ndof,), **kwargs)
         elif self.kind == SolutionKind.OUTPUT:
             for name in self.names:
                 for dim in range(ndof):
-                    comp.add_output(f"{name}{dim}")
+                    comp.add_output(f"{name}{dim}", **kwargs)
 
 
 class ConstantBasis(Basis):
     def __init__(self, names, aliases, space, kind: SolutionKind = SolutionKind.INPUT):
 
         layout = DofLayout(ref_cell=CellType.POINT, space=space, pts=([0.0]))
-        super().__init__(names, aliases, layout=layout, kind=kind)
+        super().__init__(names, aliases, space, layout=layout, kind=kind)
 
     def transform(self, Jdict, orig):
         soln = {}
@@ -134,7 +143,7 @@ class LagrangeBasis1D(Basis):
         if not (space.func_space is Space.H1 or space.func_space is Space.L2):
             raise ValueError("Space must be H1 or L2")
         layout = DofLayout.make_layout(space, CellType.SEGMENT)
-        super().__init__(names, aliases, layout, kind=kind)
+        super().__init__(names, aliases, space, layout, kind=kind)
 
         self.vand = Vandermonde1D(space.degree, layout.pts)
 
@@ -189,11 +198,12 @@ class LagrangeBasis2D(Basis):
         self,
         names: list[str],
         aliases: list[str],
+        space: FunctionSpace,
         layout: DofLayout,
         exps: tuple[tuple[int]],
         kind: SolutionKind = SolutionKind.INPUT,
     ):
-        super().__init__(names, aliases, layout, kind=kind)
+        super().__init__(names, aliases, space, layout, kind=kind)
         self.vand = Vandermonde2D(layout.ndof, exps, layout.pts)
         return
 
@@ -263,7 +273,7 @@ class TriangleLagrangeBasis(LagrangeBasis2D):
         layout = DofLayout.make_layout(space, CellType.TRIANGLE)
         exps = self._get_monomial_exponents(space.degree)
 
-        super().__init__(names, aliases, layout, exps, kind=kind)
+        super().__init__(names, aliases, space, layout, exps, kind=kind)
         return
 
     def _get_monomial_exponents(self, p):
@@ -286,7 +296,7 @@ class QuadLagrangeBasis(LagrangeBasis2D):
             raise ValueError("Space must be H1 or L2")
         layout = DofLayout.make_layout(space, CellType.QUADRILATERAL)
         exps = self._get_monomial_exponents(space.degree)
-        super().__init__(names, aliases, layout, exps, kind=kind)
+        super().__init__(names, aliases, space, layout, exps, kind=kind)
 
         return
 
@@ -303,12 +313,13 @@ class RTBasis2D(Basis):
         self,
         names: list[str],
         aliases: list[str],
+        space: FunctionSpace,
         layout: DofLayout,
         uexps: tuple[tuple[int]],
         vexps: tuple[tuple[int]],
         kind: SolutionKind = SolutionKind.INPUT,
     ):
-        super().__init__(names, aliases, layout, kind=kind)
+        super().__init__(names, aliases, space, layout, kind=kind)
         self.vand = VecVandermonde2D(layout.ndof, uexps, vexps, layout.pts, layout.dirs)
         return
 
@@ -316,15 +327,22 @@ class RTBasis2D(Basis):
         """Add the declarations to the component"""
 
         ndof = self.layout.ndof
+
+        kwargs = {}
+        if self.space.lower is not None:
+            kwargs["lower"] = ((self.space.lower, self.space.lower),) * ndof
+        if self.space.upper is not None:
+            kwargs["upper"] = ((self.space.upper, self.space.upper),) * ndof
+
         if self.kind == SolutionKind.INPUT:
             for name in self.names:
-                comp.add_input(name, shape=(2, ndof))
+                comp.add_input(name, shape=(2, ndof), **kwargs)
         elif self.kind == SolutionKind.DATA:
             for name in self.names:
-                comp.add_data(name, shape=(2, ndof))
+                comp.add_data(name, shape=(2, ndof), **kwargs)
         elif self.kind == SolutionKind.CONSTRAINT:
             for name in self.names:
-                comp.add_constraint(name, shape=(2, ndof))
+                comp.add_constraint(name, shape=(2, ndof), **kwargs)
 
         comp.add_data("hdiv_signs", shape=(ndof,))
 
@@ -410,7 +428,7 @@ class QuadRTBasis(RTBasis2D):
             raise ValueError(f"Degree {space.degree} must be <= 2")
 
         layout = DofLayout.make_layout(space, CellType.QUADRILATERAL)
-        super().__init__(names, aliases, layout, uexps, vexps, kind=kind)
+        super().__init__(names, aliases, space, layout, uexps, vexps, kind=kind)
         return
 
 
@@ -452,7 +470,7 @@ class TriangleRTBasis(RTBasis2D):
             raise ValueError(f"Degree {space.degree} must be <= 2")
 
         layout = DofLayout.make_layout(space, CellType.TRIANGLE)
-        super().__init__(names, aliases, layout, uexps, vexps, kind=kind)
+        super().__init__(names, aliases, space, layout, uexps, vexps, kind=kind)
         return
 
 
